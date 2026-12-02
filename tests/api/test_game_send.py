@@ -18,7 +18,9 @@ SEND_PAIRWISE_PARAMS = [
     "difficulty,matrix,label,emoji",
     SEND_PAIRWISE_PARAMS,
 )
-def test_send_and_delete_level_lifecycle_pairwise(api, api_client, difficulty, matrix, label, emoji):
+def test_send_and_delete_level_lifecycle_pairwise(
+    api, api_client, admin_auth_headers, difficulty, matrix, label, emoji
+):
     """Pairwise-like: representative combinations across payload fields."""
     data = api.game.send(
         difficulty=difficulty,
@@ -30,8 +32,10 @@ def test_send_and_delete_level_lifecycle_pairwise(api, api_client, difficulty, m
     assert data["matrix"] == matrix
     assert isinstance(data["levelNumber"], int)
     assert data["levelNumber"] >= 1
-    # Some environments may not support deleting all difficulties uniformly.
-    delete_resp = api_client.delete(f"/levels/{data['difficulty']}/{data['levelNumber']}")
+    delete_resp = api_client.delete(
+        f"/levels/{data['difficulty']}/{data['levelNumber']}",
+        headers=admin_auth_headers,
+    )
     assert delete_resp.status_code in (200, 404)
 
 
@@ -42,7 +46,9 @@ def test_send_and_delete_level_lifecycle_pairwise(api, api_client, difficulty, m
         pytest.param("easy", [], 400, "matrix", id="invalid_matrix_boundary_empty"),
     ],
 )
-def test_send_errors_raw_api(api_client, difficulty, matrix, expected_status, error_keyword):
+def test_send_errors_raw_api(
+    api_client, admin_auth_headers, difficulty, matrix, expected_status, error_keyword
+):
     """Equivalence + boundary validation for send errors."""
     resp = api_client.post(
         "/api/game/send",
@@ -52,6 +58,7 @@ def test_send_errors_raw_api(api_client, difficulty, matrix, expected_status, er
             "label": "negative-case",
             "emoji": "X",
         },
+        headers=admin_auth_headers,
     )
     assert resp.status_code == expected_status
     detail = str(resp.json().get("detail", ""))

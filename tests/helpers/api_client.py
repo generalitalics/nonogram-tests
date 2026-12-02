@@ -6,8 +6,9 @@ import httpx
 class GameAPI:
     """Game/levels API operations."""
 
-    def __init__(self, client: httpx.Client):
+    def __init__(self, client: httpx.Client, auth_headers: Optional[Dict[str, str]] = None):
         self._client = client
+        self._auth_headers = auth_headers or {}
 
     def send(
         self,
@@ -23,21 +24,33 @@ class GameAPI:
             "label": label,
             "emoji": emoji,
         }
-        resp = self._client.post("/api/game/send", json=payload)
+        resp = self._client.post(
+            "/api/game/send",
+            json=payload,
+            headers=self._auth_headers,
+        )
         resp.raise_for_status()
         return resp.json()
 
     def delete(self, difficulty: str, level_number: int) -> None:
         """Delete level via DELETE /levels/{difficulty}/{level_number}."""
-        resp = self._client.delete(f"/levels/{difficulty}/{level_number}")
+        resp = self._client.delete(
+            f"/levels/{difficulty}/{level_number}",
+            headers=self._auth_headers,
+        )
         resp.raise_for_status()
 
 
 class ProgressAPI:
     """Progress API operations."""
 
-    def __init__(self, client: httpx.Client):
+    def __init__(
+        self,
+        client: httpx.Client,
+        auth_headers: Optional[Dict[str, str]] = None,
+    ):
         self._client = client
+        self._auth_headers = auth_headers or {}
 
     def load(
         self,
@@ -47,11 +60,14 @@ class ProgressAPI:
     ) -> httpx.Response:
         """Load progress via POST /progress/load."""
         payload = {
-            "username": username,
             "difficulty": difficulty,
             "level": level,
         }
-        return self._client.post("/progress/load", json=payload)
+        return self._client.post(
+            "/progress/load",
+            json=payload,
+            headers=self._auth_headers,
+        )
 
     def save(
         self,
@@ -63,13 +79,16 @@ class ProgressAPI:
     ) -> Dict[str, Any]:
         """Save progress via POST /progress/save."""
         payload = {
-            "username": username,
             "level": level,
             "difficulty": difficulty,
             "matrix": matrix,
             "reason": reason,
         }
-        resp = self._client.post("/progress/save", json=payload)
+        resp = self._client.post(
+            "/progress/save",
+            json=payload,
+            headers=self._auth_headers,
+        )
         resp.raise_for_status()
         return resp.json()
 
@@ -77,6 +96,7 @@ class ProgressAPI:
 class NonogramAPI:
     """API facade aggregating game and progress operations."""
 
-    def __init__(self, client: httpx.Client):
-        self.game = GameAPI(client)
-        self.progress = ProgressAPI(client)
+    def __init__(self, client: httpx.Client, auth_headers: Optional[Dict[str, str]] = None):
+        headers = auth_headers or {}
+        self.game = GameAPI(client, auth_headers=headers)
+        self.progress = ProgressAPI(client, auth_headers=headers)

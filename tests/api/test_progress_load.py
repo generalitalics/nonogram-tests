@@ -14,15 +14,6 @@ from conftest import DEFAULT_USERNAME
 
 LOAD_ERROR_PARAMS = [
     pytest.param(
-        "nonexistent_user_xyz",
-        "easy",
-        1,
-        404,
-        "not found",
-        id="user_not_found",
-    ),
-    pytest.param(
-        DEFAULT_USERNAME,
         "easy",
         99999,
         404,
@@ -30,18 +21,16 @@ LOAD_ERROR_PARAMS = [
         id="level_not_found",
     ),
     pytest.param(
-        DEFAULT_USERNAME,
         "easy",
         0,
-        404,
+        400,
         "must be >= 1",
         id="invalid_level_zero",
     ),
     pytest.param(
-        DEFAULT_USERNAME,
         "invalid_difficulty",
         1,
-        404,
+        400,
         "Invalid difficulty",
         id="invalid_difficulty",
     ),
@@ -79,14 +68,18 @@ class TestLoadProgressSuccess:
 # --- Error cases ---
 
 @pytest.mark.parametrize(
-    "username,difficulty,level,expected_status,error_keyword",
+    "difficulty,level,expected_status,error_keyword",
     LOAD_ERROR_PARAMS,
 )
 def test_load_errors(
-    api, username, difficulty, level, expected_status, error_keyword
+    api, difficulty, level, expected_status, error_keyword
 ):
-    """Load returns 404 for invalid user, level, difficulty."""
-    resp = api.progress.load(username=username, difficulty=difficulty, level=level)
+    """Load returns 404 for missing level, 400 for invalid inputs."""
+    resp = api.progress.load(
+        username=DEFAULT_USERNAME,
+        difficulty=difficulty,
+        level=level,
+    )
     assert_load_error(
         resp,
         expected_status=expected_status,
