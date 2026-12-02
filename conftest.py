@@ -4,6 +4,7 @@ import pytest
 import httpx
 
 from tests.helpers.api_client import NonogramAPI
+from tests.helpers.auth import login_admin
 from tests.helpers.test_data import matrix_sample, matrix_empty, matrix_small
 
 # Default test user (from setup_db.sql)
@@ -21,14 +22,21 @@ def api_base_url() -> str:
 @pytest.fixture(scope="session")
 def http_client(api_base_url: str):
     """Low-level HTTP client."""
-    with httpx.Client(base_url=api_base_url, timeout=10.0) as client:
+    # trust_env=False: ignore HTTP(S)_PROXY from CI/runner env for localhost.
+    with httpx.Client(base_url=api_base_url, timeout=10.0, trust_env=False) as client:
         yield client
 
 
 @pytest.fixture(scope="session")
-def api(http_client: httpx.Client) -> NonogramAPI:
+def admin_auth_headers(http_client: httpx.Client) -> dict:
+    """Bearer token for default admin test user (player1)."""
+    return login_admin(http_client)
+
+
+@pytest.fixture(scope="session")
+def api(http_client: httpx.Client, admin_auth_headers: dict) -> NonogramAPI:
     """API client (Service Object) - encapsulates endpoints."""
-    return NonogramAPI(http_client)
+    return NonogramAPI(http_client, auth_headers=admin_auth_headers)
 
 
 @pytest.fixture(scope="session")
