@@ -1,0 +1,147 @@
+name: API tests
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      backend_repository:
+        description: Backend repository (owner/name)
+        required: true
+        default: generalitalics/black-white-pic
+        type: string
+      backend_ref:
+        description: Backend git ref (branch, tag, or SHA)
+        required: true
+        default: main
+        type: string
+  workflow_call:
+    inputs:
+      backend_repository:
+        description: Backend repository (owner/name)
+        required: false
+        default: generalitalics/black-white-pic
+        type: string
+      backend_ref:
+        description: Backend git ref (branch, tag, or SHA)
+        required: false
+        default: main
+        type: string
+
+jobs:
+  api-tests:
+    name: API tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      AUTH_SESSION_SECRET: ci-api-tests-session-secret-min-32-chars
+      GOOGLE_OAUTH_STATE_SECRET: ci-api-tests-state-secret-min-32-chars!
+      API_BASE_URL: http://127.0.0.1:8000
+      TEST_ADMIN_USERNAME: player1
+      TEST_ADMIN_PASSWORD: password123
+    steps:
+      - name: Resolve refs
+        id: refs
+        env:
+          INPUT_BACKEND_REPOSITORY: ${{ inputs.backend_repository }}
+          INPUT_BACKEND_REF: ${{ inputs.backend_ref }}
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "workflow_call" ]]; then
+            # Same revision as uses: org/repo/...@ref
+            echo "tests_ref=${{ github.workflow_sha }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tests_ref=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+          fi
+
+          backend_repo="${INPUT_BACKEND_REPOSITORY:-generalitalics/black-white-pic}"
+          backend_ref="${INPUT_BACKEND_REF:-main}"
+          echo "backend_repository=$backend_repo" >> "$GITHUB_OUTPUT"
+          echo "backend_ref=$backend_ref" >> "$GITHUB_OUTPUT"
+
+      - name: Check out API tests
+        uses: actions/checkout@v4
+        with:
+          repository: generalitalics/nonogram-tests
+          ref: ${{ steps.refs.outputs.tests_ref }}
+          path: nonogram-tests
+
+      - name: Check out backend
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.refs.outputs.backend_repository }}
+          ref: ${{ steps.refs.outputs.backend_ref }}
+          path: backend
+          # From black-white-pic: caller GITHUB_TOKEN.
+          # Standalone on nonogram-tests vs private backend: set BACKEND_CHECKOUT_TOKEN.
+          token: ${{ github.event_name == 'workflow_call' && github.token || secrets.BACKEND_CHECKOUT_TOKEN || github.token }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            nonogram-tests/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip install -r nonogram-tests/requirements.txt
+
+      - name: Prepare database, start backend, run API tests
+        env:
+          SQLITE_DB_PATH: ${{ github.workspace }}/backend/data/ci-nonogram.db
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          mkdir -p data
+          python setup_db.py
+
+          python -m uvicorn server:app --host 127.0.0.1 --port 8000 \
+            >/tmp/backend-ci.log 2>&1 &
+          echo $! > /tmp/backend.pid
+
+          cleanup() {
+            if [ -f /tmp/backend.pid ]; then
+              kill "$(cat /tmp/backend.pid)" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/readyz >/dev/null; then
+              echo "Backend ready"
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              echo "Backend failed to become ready"
+              cat /tmp/backend-ci.log || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+          echo "Auth preflight..."
+          login_body="$(curl -sS -X POST http://127.0.0.1:8000/auth/login \
+            -H 'Content-Type: application/json' \
+            -d '{"username":"player1","password":"password123"}')"
+          echo "$login_body" | python -c 'import json,sys; data=json.load(sys.stdin); assert data.get("access_token"), data; assert data.get("user",{}).get("is_admin") is True, data; print("login ok")'
+
+          token="$(echo "$login_body" | python -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')"
+          send_code="$(curl -sS -o /tmp/send_preflight.json -w '%{http_code}' \
+            -X POST http://127.0.0.1:8000/api/game/send \
+            -H "Authorization: Bearer ${token}" \
+            -H 'Content-Type: application/json' \
+            -d '{"difficulty":"easy","matrix":[[0,1],[1,0]],"label":"ci-preflight","emoji":"🧪"}')"
+          echo "send preflight HTTP $send_code"
+          cat /tmp/send_preflight.json
+          echo
+          test "$send_code" = "200"
+
+          (cd "${{ github.workspace }}/nonogram-tests" && pytest -q)
