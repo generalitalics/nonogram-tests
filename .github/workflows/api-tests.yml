@@ -29,6 +29,10 @@ on:
         required: false
         default: main
         type: string
+    secrets:
+      backend_checkout_token:
+        description: Token that can read the private backend repo
+        required: true
 
 jobs:
   api-tests:
@@ -51,7 +55,6 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${{ github.event_name }}" == "workflow_call" ]]; then
-            # Same revision as uses: org/repo/...@ref
             echo "tests_ref=${{ github.workflow_sha }}" >> "$GITHUB_OUTPUT"
           else
             echo "tests_ref=${{ github.sha }}" >> "$GITHUB_OUTPUT"
@@ -61,6 +64,17 @@ jobs:
           backend_ref="${INPUT_BACKEND_REF:-main}"
           echo "backend_repository=$backend_repo" >> "$GITHUB_OUTPUT"
           echo "backend_ref=$backend_ref" >> "$GITHUB_OUTPUT"
+
+      - name: Require backend checkout token (standalone runs)
+        if: ${{ github.event_name != 'workflow_call' }}
+        env:
+          REPO_TOKEN: ${{ secrets.BACKEND_CHECKOUT_TOKEN }}
+        run: |
+          if [[ -z "${REPO_TOKEN}" ]]; then
+            echo "::error::black-white-pic is private. Add repo secret BACKEND_CHECKOUT_TOKEN"
+            echo "::error::(classic PAT or fine-grained token with Contents: Read on generalitalics/black-white-pic)."
+            exit 1
+          fi
 
       - name: Check out API tests
         uses: actions/checkout@v4
@@ -75,9 +89,8 @@ jobs:
           repository: ${{ steps.refs.outputs.backend_repository }}
           ref: ${{ steps.refs.outputs.backend_ref }}
           path: backend
-          # From black-white-pic: caller GITHUB_TOKEN.
-          # Standalone on nonogram-tests vs private backend: set BACKEND_CHECKOUT_TOKEN.
-          token: ${{ github.event_name == 'workflow_call' && github.token || secrets.BACKEND_CHECKOUT_TOKEN || github.token }}
+          # workflow_call: token from caller. Standalone: BACKEND_CHECKOUT_TOKEN secret.
+          token: ${{ secrets.backend_checkout_token || secrets.BACKEND_CHECKOUT_TOKEN }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
