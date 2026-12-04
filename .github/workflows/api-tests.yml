@@ -54,25 +54,25 @@ jobs:
           INPUT_BACKEND_REF: ${{ inputs.backend_ref }}
         run: |
           set -euo pipefail
-          if [[ "${{ github.event_name }}" == "workflow_call" ]]; then
-            echo "tests_ref=${{ github.workflow_sha }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tests_ref=${{ github.sha }}" >> "$GITHUB_OUTPUT"
-          fi
+          # Always the commit that contains this workflow (works for push and reusable calls).
+          echo "tests_ref=${{ github.workflow_sha }}" >> "$GITHUB_OUTPUT"
 
           backend_repo="${INPUT_BACKEND_REPOSITORY:-generalitalics/black-white-pic}"
           backend_ref="${INPUT_BACKEND_REF:-main}"
           echo "backend_repository=$backend_repo" >> "$GITHUB_OUTPUT"
           echo "backend_ref=$backend_ref" >> "$GITHUB_OUTPUT"
 
-      - name: Require backend checkout token (standalone runs)
-        if: ${{ github.event_name != 'workflow_call' }}
+      - name: Require a token that can read private backend
         env:
+          CALLER_TOKEN: ${{ secrets.backend_checkout_token }}
           REPO_TOKEN: ${{ secrets.BACKEND_CHECKOUT_TOKEN }}
         run: |
-          if [[ -z "${REPO_TOKEN}" ]]; then
-            echo "::error::black-white-pic is private. Add repo secret BACKEND_CHECKOUT_TOKEN"
-            echo "::error::(classic PAT or fine-grained token with Contents: Read on generalitalics/black-white-pic)."
+          # Caller push keeps event_name=push, so do not key off workflow_call.
+          # Backend passes backend_checkout_token; standalone needs BACKEND_CHECKOUT_TOKEN.
+          if [[ -z "${CALLER_TOKEN}" && -z "${REPO_TOKEN}" ]]; then
+            echo "::error::No token to clone private black-white-pic."
+            echo "::error::From black-white-pic: secrets.backend_checkout_token: \${{ github.token }}"
+            echo "::error::Standalone on nonogram-tests: repo secret BACKEND_CHECKOUT_TOKEN (Contents: Read)."
             exit 1
           fi
 
@@ -89,7 +89,7 @@ jobs:
           repository: ${{ steps.refs.outputs.backend_repository }}
           ref: ${{ steps.refs.outputs.backend_ref }}
           path: backend
-          # workflow_call: token from caller. Standalone: BACKEND_CHECKOUT_TOKEN secret.
+          # Caller-provided token wins; else standalone BACKEND_CHECKOUT_TOKEN.
           token: ${{ secrets.backend_checkout_token || secrets.BACKEND_CHECKOUT_TOKEN }}
 
       - name: Set up Python
