@@ -38,6 +38,7 @@ runs:
         API_BASE_URL: http://127.0.0.1:8000
         TEST_ADMIN_USERNAME: player1
         TEST_ADMIN_PASSWORD: password123
+        SEED_TEST_USERS: "1"
         SQLITE_DB_PATH: ${{ github.workspace }}/${{ inputs.backend-path }}/data/ci-nonogram.db
         BACKEND_PATH: ${{ inputs.backend-path }}
         TESTS_PATH: ${{ inputs.tests-path }}
