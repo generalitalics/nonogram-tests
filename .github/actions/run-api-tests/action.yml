@@ -1,0 +1,92 @@
+name: Run nonogram API tests
+description: >
+  Install deps, start a checked-out backend, run the API suite from this repository.
+  Caller must check out backend and this repo before using the action.
+
+inputs:
+  backend-path:
+    description: Path to the checked-out black-white-pic tree
+    required: true
+  tests-path:
+    description: Path to the checked-out nonogram-tests tree
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+        cache: pip
+        cache-dependency-path: |
+          ${{ inputs.backend-path }}/requirements.txt
+          ${{ inputs.tests-path }}/requirements.txt
+
+    - name: Install dependencies
+      shell: bash
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r "${{ inputs.backend-path }}/requirements.txt"
+        pip install -r "${{ inputs.tests-path }}/requirements.txt"
+
+    - name: Prepare database, start backend, run API tests
+      shell: bash
+      env:
+        AUTH_SESSION_SECRET: ci-api-tests-session-secret-min-32-chars
+        GOOGLE_OAUTH_STATE_SECRET: ci-api-tests-state-secret-min-32-chars!
+        API_BASE_URL: http://127.0.0.1:8000
+        TEST_ADMIN_USERNAME: player1
+        TEST_ADMIN_PASSWORD: password123
+        SQLITE_DB_PATH: ${{ github.workspace }}/${{ inputs.backend-path }}/data/ci-nonogram.db
+        BACKEND_PATH: ${{ inputs.backend-path }}
+        TESTS_PATH: ${{ inputs.tests-path }}
+      run: |
+        set -euo pipefail
+        mkdir -p "${BACKEND_PATH}/data"
+        (
+          cd "${BACKEND_PATH}"
+          python setup_db.py
+          python -m uvicorn server:app --host 127.0.0.1 --port 8000 \
+            >/tmp/backend-ci.log 2>&1 &
+          echo $! > /tmp/backend.pid
+        )
+
+        cleanup() {
+          if [ -f /tmp/backend.pid ]; then
+            kill "$(cat /tmp/backend.pid)" 2>/dev/null || true
+          fi
+        }
+        trap cleanup EXIT
+
+        for i in $(seq 1 30); do
+          if curl -sf http://127.0.0.1:8000/readyz >/dev/null; then
+            echo "Backend ready"
+            break
+          fi
+          if [ "$i" -eq 30 ]; then
+            echo "Backend failed to become ready"
+            cat /tmp/backend-ci.log || true
+            exit 1
+          fi
+          sleep 1
+        done
+
+        echo "Auth preflight..."
+        login_body="$(curl -sS -X POST http://127.0.0.1:8000/auth/login \
+          -H 'Content-Type: application/json' \
+          -d '{"username":"player1","password":"password123"}')"
+        echo "$login_body" | python -c 'import json,sys; data=json.load(sys.stdin); assert data.get("access_token"), data; assert data.get("user",{}).get("is_admin") is True, data; print("login ok")'
+
+        token="$(echo "$login_body" | python -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')"
+        send_code="$(curl -sS -o /tmp/send_preflight.json -w '%{http_code}' \
+          -X POST http://127.0.0.1:8000/api/game/send \
+          -H "Authorization: Bearer ${token}" \
+          -H 'Content-Type: application/json' \
+          -d '{"difficulty":"easy","matrix":[[0,1],[1,0]],"label":"ci-preflight","emoji":"🧪"}')"
+        echo "send preflight HTTP $send_code"
+        cat /tmp/send_preflight.json
+        echo
+        test "$send_code" = "200"
+
+        (cd "${TESTS_PATH}" && pytest -q)
