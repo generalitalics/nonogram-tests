@@ -24,6 +24,19 @@ def test_check_complete_reload_roundtrip(
     # Fresh level: no completed progress yet (may still report has_progress false)
     assert before.get("status") != "completed"
 
+    # complete requires a saved grid that matches the solution
+    save = http_client.post(
+        "/progress/save",
+        json={
+            "difficulty": difficulty,
+            "level": level,
+            "matrix": level_for_load["matrix"],
+            "reason": "manual",
+        },
+        headers=admin_auth_headers,
+    )
+    assert save.status_code == 200, save.text
+
     complete = http_client.get(
         f"/progress/complete?difficulty={difficulty}&level={level}",
         headers=admin_auth_headers,

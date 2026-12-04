@@ -1,6 +1,13 @@
 """Tests for hard level split into four medium 10x10 parts."""
 import pytest
 
+HARD_SPLIT_CROPS = (
+    (0, 10, 0, 10),    # 1 top-left
+    (0, 10, 10, 20),   # 2 top-right
+    (10, 20, 0, 10),   # 3 bottom-left
+    (10, 20, 10, 20),  # 4 bottom-right
+)
+
 
 def matrix_20x20() -> list:
     """20x20 matrix with distinct non-empty quadrants (TL has 1s, TR/BL have 1s, BR empty)."""
@@ -19,6 +26,11 @@ def matrix_20x20() -> list:
             m[i][j] = 1
     # Bottom-right left empty (blank part)
     return m
+
+
+def crop_part(matrix: list, part_idx: int) -> list:
+    row_start, row_end, col_start, col_end = HARD_SPLIT_CROPS[part_idx - 1]
+    return [list(row[col_start:col_end]) for row in matrix[row_start:row_end]]
 
 
 @pytest.fixture
@@ -143,6 +155,7 @@ class TestHardSplit:
         assert split.status_code == 200
         parts = split.json()["parts"]
 
+        parent_matrix = hard_level_for_split["matrix"]
         for part in parts:
             part_idx = part["part"]
             if part["status"] == "blank":
@@ -153,7 +166,19 @@ class TestHardSplit:
                 headers=admin_auth_headers,
             )
             assert load.status_code == 200
-            # Decrypt not available in tests — complete endpoint sets solution matrix
+            # complete requires a saved grid that matches the part solution
+            save = http_client.post(
+                "/progress/save",
+                json={
+                    "difficulty": "hard",
+                    "level": ordinal,
+                    "part": part_idx,
+                    "matrix": crop_part(parent_matrix, part_idx),
+                    "reason": "manual",
+                },
+                headers=admin_auth_headers,
+            )
+            assert save.status_code == 200, save.text
             complete = http_client.get(
                 f"/progress/complete?difficulty=hard&level={ordinal}&part={part_idx}",
                 headers=admin_auth_headers,

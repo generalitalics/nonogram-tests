@@ -5,8 +5,9 @@ from tests.helpers.auth import create_user
 from tests.helpers.test_data import matrix_sample
 
 
-def test_metadata_is_public_and_has_no_solution(
+def test_metadata_requires_auth_and_has_no_solution(
     http_client: httpx.Client,
+    admin_auth_headers: dict,
     api,
 ):
     data = api.game.send(
@@ -18,8 +19,12 @@ def test_metadata_is_public_and_has_no_solution(
     difficulty = data["difficulty"]
     level = data["levelNumber"]
     try:
-        # No auth
-        resp = http_client.get(f"/levels/{difficulty}/{level}/metadata")
+        assert http_client.get(f"/levels/{difficulty}/{level}/metadata").status_code == 401
+
+        resp = http_client.get(
+            f"/levels/{difficulty}/{level}/metadata",
+            headers=admin_auth_headers,
+        )
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body.get("success") is True
